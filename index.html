@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>نظام متابعة الطلاب — النسخة المحسنة</title>
+<title>متابعة الطلاب - زكريا</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 @font-face{font-family:"Thmanyah Serif Text";src:url(fonts/thmanyahseriftext-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
@@ -145,7 +145,7 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
 <div class="app">
 <aside class="sidebar">
   <div class="brand">
-    <h1 id="brandTitle">نظام متابعة الطلاب</h1>
+    <h1 id="brandTitle">متابعة الطلاب - زكريا</h1>
     <div id="termSideLabel" class="badge" style="background:rgba(255,255,255,.18);color:#fff;margin-bottom:6px"></div>
     <p>حفظ تلقائي محليًا + مزامنة اختيارية عبر Google Drive</p>
   </div>
@@ -226,9 +226,12 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
       <div><label>المجموعة</label><select id="studentGradeFilter" onchange="renderStudents()"><option value="">كل المجموعات</option></select></div>
       <div><label>المرحلة</label><select id="studentStageFilter" onchange="renderStudents()"></select></div>
       <button class="btn" onclick="exportStudentsCSV()">تصدير CSV</button>
+      <button id="archiveToggle" class="btn" onclick="toggleArchivedStudents()" aria-expanded="false" aria-controls="archivedStudentsPanel">المؤرشفون</button>
     </div>
+    <div id="archiveUndo" class="notice no-print" style="display:none;margin-bottom:12px"></div>
     <div class="table-wrap"><table><thead><tr><th>م</th><th>اسم الطالب</th><th>المرحلة</th><th>التقدم في الجزء</th><th>المجموعة</th><th>الشعبة</th><th>الرقم</th><th>الهاتف</th><th>ملاحظات</th><th>إجراءات</th></tr></thead><tbody id="studentsBody"></tbody></table></div>
   </div>
+  <div id="archivedStudentsPanel" class="panel no-print" style="display:none"></div>
 </section>
 
 <section id="progress" class="page">
@@ -324,7 +327,7 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
       <div><label>السنة</label><input id="yearInput" type="number" min="2000" max="2200" onchange="changeMonth()"></div>
       <div><label>بحث عن طالب</label><input id="attendanceSearch" oninput="renderAttendance()" placeholder="اسم الطالب"></div>
     </div>
-    <div class="notice no-print">اضغط على خلية اليوم لتدوير الحالة: <b>✓ حاضر ← غ غائب ← ت متأخر ← ع استئذان ← فارغ</b>. يحفظ التغيير تلقائيًا.</div>
+    <div class="notice no-print">أيام الدراسة من الأحد إلى الخميس؛ الجمعة والسبت إجازة. اضغط على خلية اليوم لتدوير الحالة: <b>✓ حاضر ← غ غائب ← ت متأخر ← ع استئذان ← فارغ</b>. يحفظ التغيير تلقائيًا.</div>
     <p id="attendancePrintContext" class="print-only" style="margin:8px 0"></p>
     <div id="attendanceTable" class="table-wrap" style="margin-top:14px"></div>
   </div>
@@ -464,6 +467,8 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
 
 <script>
 const KEY="smart_student_tracker_v2";
+const APP_NAME="متابعة الطلاب - زكريا";
+const FOLLOWUP_FIELDS=["notes","homework","participation","behavior","grade"];
 const OLD_KEY="smart_student_tracker_v1";
 const SNAP_KEY="smart_student_tracker_snapshots_v2";
 const SCHEMA_VERSION=2;
@@ -1294,11 +1299,13 @@ function attAt(dateStr,sid){const {k,day}=dayKey(dateStr);return data.records[k]
 function setAttAt(dateStr,sid,v){
  const {k,day}=dayKey(dateStr);
  data.records[k]??={};data.records[k][sid]??={days:{},notes:"",homework:"",participation:"",behavior:"",grade:""};
- const r=data.records[k][sid];r.days??={};r.days[day]=v;r.u=Date.now();
+ const r=data.records[k][sid]=normalizeAttendanceRecord(data.records[k][sid]);
+ const u=editStamp(r.u,r.dayU[day]);r.days[day]=v;r.dayU[day]=u;r.u=u;
 }
 function renderQuickAttendance(){
  const el=document.getElementById("quickAtt");if(!el)return;
  if(!quickDate)quickDate=today();
+ const holiday=dateObj(quickDate).getDay()>=5;
  const g=document.getElementById("quickGroup")?.value||"";
  const arr=S().filter(s=>!g||s.grade===g);
  const c={"✓":0,"غ":0,"ت":0,"ع":0,"":0};arr.forEach(s=>c[attAt(quickDate,s.id)]++);
@@ -1308,16 +1315,18 @@ function renderQuickAttendance(){
   <div class="toolbar" style="margin-bottom:8px">
    <div><label>التاريخ</label><input type="date" value="${quickDate}" onchange="quickDate=this.value||today();renderQuickAttendance()"></div>
    <div><label>المجموعة</label><select id="quickGroup" onchange="renderQuickAttendance()">${groups}</select></div>
-   <button class="btn success" onclick="quickAllPresent()">✓ الباقون حاضرون</button>
+    <button class="btn success" onclick="quickAllPresent()" ${holiday?"disabled":""}>✓ الباقون حاضرون</button>
   </div>
-  <div class="legend" style="margin-bottom:8px"><span class="badge green">حاضر ${c["✓"]}</span><span class="badge red">غائب ${c["غ"]}</span><span class="badge yellow">متأخر ${c["ت"]}</span><span class="badge blue">استئذان ${c["ع"]}</span><span class="badge">لم يُسجَّل ${c[""]}</span></div>
-  ${arr.length?arr.map((s,i)=>`<div class="snapshot" style="flex-wrap:wrap"><b>${i+1}. ${esc(s.name)}</b><div class="actions">${btn(s,"✓","حاضر","present")}${btn(s,"غ","غائب","absent")}${btn(s,"ت","متأخر","late")}${btn(s,"ع","استئذان","leave")}</div></div>`).join(""):`<div class="empty">لا يوجد طلاب. <button class="btn small primary" onclick="goPage('students');toggleBulkAdd(true)">إضافة الطلاب</button></div>`}`;
+   <div class="legend" style="margin-bottom:8px;${holiday?"display:none":""}"><span class="badge green">حاضر ${c["✓"]}</span><span class="badge red">غائب ${c["غ"]}</span><span class="badge yellow">متأخر ${c["ت"]}</span><span class="badge blue">استئذان ${c["ع"]}</span><span class="badge">لم يُسجَّل ${c[""]}</span></div>
+   ${holiday?'<div class="notice">الجمعة والسبت إجازة. اختر يوم دراسة لتسجيل الحضور.</div>':arr.length?arr.map((s,i)=>`<div class="snapshot" style="flex-wrap:wrap"><b>${i+1}. ${esc(s.name)}</b><div class="actions">${btn(s,"✓","حاضر","present")}${btn(s,"غ","غائب","absent")}${btn(s,"ت","متأخر","late")}${btn(s,"ع","استئذان","leave")}</div></div>`).join(""):`<div class="empty">لا يوجد طلاب. <button class="btn small primary" onclick="goPage('students');toggleBulkAdd(true)">إضافة الطلاب</button></div>`}`;
 }
 function setQuickAtt(sid,v){
+ if(dateObj(quickDate).getDay()>=5){toast("الجمعة والسبت إجازة");return}
  setAttAt(quickDate,sid,attAt(quickDate,sid)===v?"":v);
  touch();renderQuickAttendance();renderAttendance();updateDashboard();
 }
 function quickAllPresent(){
+ if(dateObj(quickDate).getDay()>=5){toast("الجمعة والسبت إجازة");return}
  const g=document.getElementById("quickGroup")?.value||"";let n=0;
  S().filter(s=>!g||s.grade===g).forEach(s=>{if(!attAt(quickDate,s.id)){setAttAt(quickDate,s.id,"✓");n++}});
  if(!n){toast("كل الطلاب مسجّلون");return}
@@ -1472,7 +1481,7 @@ const HW_CLASS={"":"",done:"present",late:"late",missing:"absent",excused:"leave
 const DAY_NAMES=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
 let hwRef="";
 
-function studyDays(){const d=data.settings.studyDays;return Array.isArray(d)&&d.length?[...d].sort((a,b)=>a-b):[0,1,2,3,4]}
+function studyDays(){const d=data.settings.studyDays,valid=Array.isArray(d)?[...new Set(d.filter(x=>Number.isInteger(x)&&x>=0&&x<5))]:[];return valid.length?valid.sort((a,b)=>a-b):[0,1,2,3,4]}
 function isoOf(dt){return dt.toLocaleDateString("en-CA")}
 function dateObj(s){return new Date(s+"T12:00:00")}
 function weekDates(ref){const d=dateObj(ref);d.setDate(d.getDate()-d.getDay());const sd=new Set(studyDays()),out=[];for(let i=0;i<7;i++){const x=new Date(d);x.setDate(d.getDate()+i);if(sd.has(i))out.push(isoOf(x))}return out}
@@ -1491,6 +1500,7 @@ function monthStudyDates(y,m){const out=[],sd=new Set(studyDays()),last=new Date
 function mergeKeyed(a,b){a=a||{};b=b||{};const out={};for(const k of new Set([...Object.keys(a),...Object.keys(b)])){const x=a[k],y=b[k];out[k]=clone(!y||(x&&stamp(x)>=stamp(y))?x:y)}return out}
 
 /* ---- الصفحة ---- */
+function filteredHomeworkStudents(){const g=hwGroup.value,stg=hwStage.value;return S().filter(s=>(!g||s.grade===g)&&(!stg||getProg(s.id).partId===stg))}
 function renderHomework(){
  const grid=document.getElementById("hwGrid");if(!grid)return;
  if(!hwRef)hwRef=today();
@@ -1499,8 +1509,8 @@ function renderHomework(){
  const g=hwGroup.value,stg=hwStage.value;
  hwGroup.innerHTML=`<option value="">كل المجموعات</option>`+data.settings.grades.map(x=>`<option ${x===g?"selected":""}>${esc(x)}</option>`).join("");
  hwStage.innerHTML=`<option value="">كل المراحل</option>`+visibleStages().map(x=>`<option value="${x.id}" ${x.id===stg?"selected":""}>${esc(x.label)}</option>`).join("");
- hwDays.innerHTML=DAY_NAMES.map((n,i)=>`<label style="display:inline-flex;gap:4px;align-items:center;margin-inline-end:10px;color:var(--text);font-size:13px"><input type="checkbox" style="width:auto" ${studyDays().includes(i)?"checked":""} onchange="toggleStudyDay(${i},this.checked)">${n}</label>`).join("");
- const students=S().filter(s=>(!g||s.grade===g)&&(!stg||getProg(s.id).partId===stg));
+  hwDays.innerHTML=DAY_NAMES.slice(0,5).map((n,i)=>`<label style="display:inline-flex;gap:4px;align-items:center;margin-inline-end:10px;color:var(--text);font-size:13px"><input type="checkbox" style="width:auto" ${studyDays().includes(i)?"checked":""} onchange="toggleStudyDay(${i},this.checked)">${n}</label>`).join("");
+  const students=filteredHomeworkStudents();
  const t=today();
  const heads=dates.map(d=>`<th style="min-width:120px;white-space:normal;${d===t?"background:#0b9aaa":""}"><span class="les-head" style="cursor:pointer" title="اضغط لتسجيل «حلّه» لكل من لم يُسجَّل" onclick="hwAllDone('${d}')">${DAY_NAMES[dateObj(d).getDay()]}<br><small>${d.slice(5)}</small></span><input class="no-print" style="margin-top:6px;font-size:11px;padding:4px" value="${esc(hwTitle(d))}" placeholder="عنوان الواجب" onchange="setHwTitle('${d}',this.value)"><div class="print-only" style="font-size:10px">${esc(hwTitle(d))}</div></th>`).join("");
  const body=students.map((s,n)=>{const w=hwStatsFor(s.id,dates);
@@ -1511,13 +1521,13 @@ function hwShiftWeek(n){const d=dateObj(hwRef||today());d.setDate(d.getDate()+7*
 function hwThisWeek(){hwRef=today();renderHomework()}
 function cycleHw(sid,date){hwSet(sid,date,HW_NEXT[hwGet(sid,date)]);touch();renderHomework()}
 function hwAllDone(date){
- const g=hwGroup.value,stg=hwStage.value;let n=0;
- S().filter(s=>(!g||s.grade===g)&&(!stg||getProg(s.id).partId===stg)).forEach(s=>{if(!hwGet(s.id,date)){hwSet(s.id,date,"done");n++}});
+  let n=0;
+  filteredHomeworkStudents().forEach(s=>{if(!hwGet(s.id,date)){hwSet(s.id,date,"done");n++}});
  if(!n){toast("كل الطلاب مسجّلون في هذا اليوم");return}
  touch();renderHomework();toast("سُجّل «حلّه» لـ "+n+" طالب");
 }
 function setHwTitle(date,v){data.hwTitles[date]={t:v.trim(),u:Date.now()};saveData();renderHomework()}
-function toggleStudyDay(i,on){let d=studyDays().filter(x=>x!==i);if(on)d.push(i);if(!d.length){toast("اختر يومًا واحدًا على الأقل");renderHomework();return}data.settings.studyDays=d.sort((a,b)=>a-b);data.settings.u=Date.now();saveData();renderHomework()}
+function toggleStudyDay(i,on){if(!Number.isInteger(i)||i<0||i>4)return;let d=studyDays().filter(x=>x!==i);if(on)d.push(i);if(!d.length){toast("اختر يومًا واحدًا على الأقل");renderHomework();return}data.settings.studyDays=d.sort((a,b)=>a-b);data.settings.u=Date.now();saveData();renderHomework()}
 function homeworkProfileHtml(id){
  const m=hwStatsFor(id,monthStudyDates(currentYear,currentMonth)),w=hwStatsFor(id,weekDates(today()));
  return `<div class="panel" style="box-shadow:none;border:1px solid var(--border);margin-top:15px"><div class="panel-title"><h3>الواجبات اليومية</h3></div>
@@ -1530,7 +1540,7 @@ function homeworkAlertsHtml(){
 }
 function exportHomeworkCSV(){
  const dates=weekDates(hwRef||today());
- const rows=[["م","اسم الطالب",...dates.map(d=>DAY_NAMES[dateObj(d).getDay()]+" "+d+(hwTitle(d)?" — "+hwTitle(d):"")),"المحلول","المُسنَد"],...S().map((s,n)=>{const w=hwStatsFor(s.id,dates);return [n+1,s.name,...dates.map(d=>HW_LABEL[hwGet(s.id,d)]),w.solved,w.assigned]})];
+  const rows=[["م","اسم الطالب",...dates.map(d=>DAY_NAMES[dateObj(d).getDay()]+" "+d+(hwTitle(d)?" — "+hwTitle(d):"")),"المحلول","المُسنَد"],...filteredHomeworkStudents().map((s,n)=>{const w=hwStatsFor(s.id,dates);return [n+1,s.name,...dates.map(d=>HW_LABEL[hwGet(s.id,d)]),w.solved,w.assigned]})];
  downloadBlob("﻿"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n"),"text/csv;charset=utf-8","الواجبات_"+(dates[0]||today())+".csv");
 }
 
@@ -1555,7 +1565,8 @@ function activeTerm(){
 }
 function setActiveTerm(v){try{localStorage.setItem(ACTIVE_TERM_KEY,v)}catch(e){}renderAll()}
 // طلاب الفترة المعروضة: كل الصفحات تعرض هؤلاء
-function S(){const t=activeTerm();return t==="*"?data.students:data.students.filter(s=>termOf(s)===t)}
+function termStudents(){const t=activeTerm();return data.students.filter(s=>t==="*"||termOf(s)===t)}
+function S(){return termStudents().filter(s=>!s.archived)}
 // الفترة التي يُسجَّل فيها الطالب الجديد
 function newStudentTerm(){const t=activeTerm();return t==="*"?(data.terms.list[data.terms.list.length-1]?.id||firstTermId()):t}
 function termOptions(sel){return data.terms.list.map(t=>`<option value="${t.id}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("")}
@@ -1570,7 +1581,7 @@ function renderTermSelect(){
 }
 function renderTermsPanel(){
  const el=document.getElementById("termsPanel");if(!el)return;
- const counts={};data.students.forEach(s=>{const t=termOf(s);counts[t]=(counts[t]||0)+1});
+ const counts={};data.students.filter(s=>!s.archived).forEach(s=>{const t=termOf(s);counts[t]=(counts[t]||0)+1});
  el.innerHTML=`<div class="panel-title"><h3>الفترات / الفصول</h3><button class="btn primary" onclick="addTerm()">+ فترة جديدة</button></div>
  <p class="muted" style="margin-top:0">لكل فترة طلابها. اختر الفترة المعروضة من القائمة أعلى الصفحة، فتعرض كل الصفحات طلابها وحدهم. والطالب المنقول إلى فترة أخرى يبقى معه سجله كاملًا: حضوره وحفظه ودرجاته.</p>
  ${data.terms.list.map((t,i)=>`<div class="card" style="margin-bottom:8px;padding:12px">
@@ -1584,7 +1595,7 @@ function renderTermsPanel(){
  </div>`).join("")}`;
 }
 function termMoveHtml(t){
- const others=data.students.filter(s=>termOf(s)!==t.id);
+ const others=data.students.filter(s=>!s.archived&&termOf(s)!==t.id);
  if(!others.length)return `<div class="empty">لا يوجد طلاب في الفترات الأخرى.</div>`;
  const byTerm=data.terms.list.filter(x=>x.id!==t.id).map(x=>({x,arr:others.filter(s=>termOf(s)===x.id)})).filter(o=>o.arr.length);
  return `<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px"><b>اختر الطلاب الذين تنقلهم إلى «${esc(t.name)}»:</b>
@@ -1616,7 +1627,7 @@ function moveStudentsTo(tid){
 
 const defaultData={
  version:SCHEMA_VERSION,
- settings:{school:"",teacher:"",record:"نظام متابعة الطلاب",grades:["المجموعة الأولى","المجموعة الثانية","المجموعة الثالثة"],defaultGrade:"المجموعة الأولى",quranPlan:{from:87,to:114,fatiha:false},studyDays:[0,1,2,3,4]},
+ settings:{school:"",teacher:"",record:APP_NAME,grades:["المجموعة الأولى","المجموعة الثانية","المجموعة الثالثة"],defaultGrade:"المجموعة الأولى",quranPlan:{from:87,to:114,fatiha:false},studyDays:[0,1,2,3,4]},
  students:[],
  records:{},
  levelAssessments:{},
@@ -1643,11 +1654,16 @@ function normalizeData(x){
  if(!x||typeof x!=="object"){d.curriculum=normalizeCurriculum(null);d.adhkar=normalizeAdhkar(null);d.subjects=normalizeSubjects(null);d.exams=normalizeExams(null);d.terms=normalizeTerms(null);return d}
  d.version=SCHEMA_VERSION;
  d.settings=Object.assign(d.settings,x.settings||{});
+  if(!d.settings.record||d.settings.record==="نظام متابعة الطلاب")d.settings.record=APP_NAME;
  d.settings.grades=Array.isArray(d.settings.grades)&&d.settings.grades.length?d.settings.grades:clone(defaultData.settings.grades);
- d.students=Array.isArray(x.students)?x.students:[];
+  d.students=Array.isArray(x.students)?x.students.map(s=>({...s,archived:s.archived===true,archiveU:+s.archiveU||0})):[];
  // قائمة الصفوف المدرسية القديمة لا تناسب البرنامج: تُستبدل بالمجموعات إن لم يُسجَّل طلاب بعد
  if(!d.students.length&&JSON.stringify(d.settings.grades)===JSON.stringify(["الأول","الثاني","الثالث","الرابع","الخامس","السادس","المتوسط","الثانوي"])){d.settings.grades=clone(defaultData.settings.grades);d.settings.defaultGrade=d.settings.grades[0]}
- d.records=x.records&&typeof x.records==="object"?x.records:{};
+  d.records={};
+  for(const [month,students] of Object.entries(x.records||{})){
+    if(!students||typeof students!=="object")continue;
+    d.records[month]={};for(const [sid,r] of Object.entries(students))d.records[month][sid]=normalizeAttendanceRecord(r);
+  }
  d.levelAssessments=x.levelAssessments&&typeof x.levelAssessments==="object"?x.levelAssessments:{};
  d.deleted=x.deleted&&typeof x.deleted==="object"?x.deleted:{};
  d.curriculum=normalizeCurriculum(x.curriculum);
@@ -1665,19 +1681,34 @@ function normalizeData(x){
  d.meta=Object.assign(d.meta,x.meta||{});
  return d;
 }
-/* ===== دمج نسختين من البيانات دون فقد =====
-   كل عنصر يحمل ختم وقت تعديله (u)، فيُختار الأحدث لكل طالب ولكل سجل شهري،
-   والمحذوفات تُسجَّل في deleted حتى لا تعود بعد الدمج. */
+/* الحضور والمتابعة: ختم مستقل لكل يوم ولكل حقل؛ تحفظ القيمة الفارغة كمسح صريح.
+   تستعمل السجلات القديمة ختم السجل أساسًا حتى أول تعديل بالتنسيق الجديد. */
 function stamp(x){return +(x&&x.u)||0}
-function mergeRecord(a,b){
- if(!a)return clone(b);if(!b)return clone(a);
- let ta=stamp(a),tb=stamp(b);
- if(ta>tb)return clone(a);if(tb>ta)return clone(b);
- let out=clone(a),days=Object.assign({},b.days||{});
- for(const [d,v] of Object.entries(a.days||{}))if(v||!(d in days))days[d]=v;
- out.days=days;
- ["notes","homework","participation","behavior","grade"].forEach(f=>{if(!out[f]&&b[f])out[f]=b[f]});
+function editStamp(...times){return Math.max(Date.now(),...times.map(t=>(+t||0)+1))}
+function normalizeAttendanceRecord(r){
+ const out={...(r||{})},u=stamp(out);
+ out.days={...(out.days||{})};out.dayU={...(out.dayU||{})};out.fieldU={...(out.fieldU||{})};
+ for(const d of new Set([...Object.keys(out.days),...Object.keys(out.dayU)])){out.days[d]??="";out.dayU[d]=+(out.dayU[d]??u)||0}
+ for(const f of FOLLOWUP_FIELDS){out.fieldU[f]=+(out.fieldU[f]??(f in out?u:0))||0;out[f]??=""}
  return out;
+}
+function preferFirst(a,b,ta,tb){return ta!==tb?ta>tb:JSON.stringify(a)>=JSON.stringify(b)}
+function mergeRecord(a,b){
+ if(!a)return normalizeAttendanceRecord(b);if(!b)return normalizeAttendanceRecord(a);
+ a=normalizeAttendanceRecord(a);b=normalizeAttendanceRecord(b);
+ const out={...clone(stamp(a)>=stamp(b)?a:b),days:{},dayU:{},fieldU:{},u:Math.max(stamp(a),stamp(b))};
+ for(const d of new Set([...Object.keys(a.days),...Object.keys(b.days)])){
+   const pick=!(d in b.days)||(d in a.days&&preferFirst(a.days[d],b.days[d],a.dayU[d],b.dayU[d]))?a:b;
+   out.days[d]=pick.days[d];out.dayU[d]=pick.dayU[d];
+ }
+ for(const f of FOLLOWUP_FIELDS){const pick=preferFirst(a[f],b[f],a.fieldU[f],b.fieldU[f])?a:b;out[f]=pick[f];out.fieldU[f]=pick.fieldU[f]}
+ return out;
+}
+function mergeStudent(a,b){
+ if(!a)return clone(b);if(!b)return clone(a);
+ const out=clone(preferFirst(a,b,stamp(a),stamp(b))?a:b);
+ const arch=preferFirst(!!a.archived,!!b.archived,+a.archiveU||0,+b.archiveU||0)?a:b;
+ out.archived=!!arch.archived;out.archiveU=+arch.archiveU||0;return out;
 }
 function mergeProgress(a,b){
  if(!a)return clone(b);if(!b)return clone(a);
@@ -1698,7 +1729,7 @@ function mergeData(a,b){
  out.deleted=del;
  out.settings=stamp(a.settings)>=stamp(b.settings)?clone(a.settings):clone(b.settings);
  const sm=new Map(b.students.map(s=>[s.id,s]));
- for(const s of a.students){const o=sm.get(s.id);if(!o||stamp(s)>=stamp(o))sm.set(s.id,s)}
+ for(const s of a.students)sm.set(s.id,mergeStudent(s,sm.get(s.id)));
  out.students=clone([...sm.values()].filter(s=>{const t=del["s:"+s.id];return !(t&&t>=stamp(s))}));
  out.records={};
  for(const m of new Set([...Object.keys(a.records),...Object.keys(b.records)])){
@@ -1789,8 +1820,10 @@ function esc(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&l
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 function monthKey(){return currentYear+"-"+String(currentMonth+1).padStart(2,"0")}
 function daysInMonth(){return new Date(currentYear,currentMonth+1,0).getDate()}
+function attendanceDays(y=currentYear,m=currentMonth){return Array.from({length:new Date(y,m+1,0).getDate()},(_,i)=>i+1).filter(d=>new Date(y,m,d).getDay()<5)}
 function rec(studentId,day){
  let k=monthKey();data.records[k]??={};data.records[k][studentId]??={days:{},notes:"",homework:"",participation:"",behavior:"",grade:""};
+ data.records[k][studentId]=normalizeAttendanceRecord(data.records[k][studentId]);
  if(day!==undefined)data.records[k][studentId].days[day]??="";
  return data.records[k][studentId];
 }
@@ -1807,13 +1840,40 @@ function populateGrades(){
  sf.value=sfOld;
  document.getElementById("defaultGrade").value=data.settings.defaultGrade;
 }
-function renderStudents(){
+let archivedStudentsOpen=false,lastArchivedStudentId="";
+function filteredStudents(){
  const q=document.getElementById("studentSearch").value.trim().toLowerCase(),g=document.getElementById("studentGradeFilter").value,sg=document.getElementById("studentStageFilter").value;
- let arr=S().filter(s=>(!q||s.name.toLowerCase().includes(q)||String(s.number||"").includes(q))&&(!g||s.grade===g)&&(!sg||(sg==="none"?!getProg(s.id).partId:getProg(s.id).partId===sg)));
+  return S().filter(s=>(!q||s.name.toLowerCase().includes(q)||String(s.number||"").includes(q))&&(!g||s.grade===g)&&(!sg||(sg==="none"?!getProg(s.id).partId:getProg(s.id).partId===sg)));
+}
+function renderStudents(){
+  const arr=filteredStudents();
  const stCell=s=>{const x=stageStats(s.id);return x.st?esc(x.st.label):"<span class='muted'>—</span>"};
  const pgCell=s=>{const x=stageStats(s.id);return x.total?`<div style="display:flex;gap:6px;align-items:center;justify-content:center"><div class="progress" style="width:70px"><span style="width:${x.pct}%"></span></div><small>${x.pct}%</small></div>`:"—"};
- document.getElementById("studentsBody").innerHTML=arr.length?arr.map((s,i)=>`<tr><td>${i+1}</td><td class="name">${esc(s.name)}</td><td>${stCell(s)}</td><td>${pgCell(s)}</td><td>${esc(s.grade)}</td><td>${esc(s.section)}</td><td>${esc(s.number)}</td><td>${esc(s.phone)}</td><td>${esc(s.notes)}</td><td><button class="btn small" onclick="openStudentModal('${s.id}')">تعديل</button> <button class="btn small danger" onclick="deleteStudent('${s.id}')">حذف</button></td></tr>`).join(""):`<tr><td colspan="10" class="empty">لا يوجد طلاب</td></tr>`;
- updateStudentLists();updateDashboard();
+  document.getElementById("studentsBody").innerHTML=arr.length?arr.map((s,i)=>`<tr><td>${i+1}</td><td class="name">${esc(s.name)}</td><td>${stCell(s)}</td><td>${pgCell(s)}</td><td>${esc(s.grade)}</td><td>${esc(s.section)}</td><td>${esc(s.number)}</td><td>${esc(s.phone)}</td><td>${esc(s.notes)}</td><td><button class="btn small" onclick="openStudentModal('${s.id}')">تعديل</button> <button class="btn small warning" onclick="archiveStudent('${s.id}')">أرشفة</button></td></tr>`).join(""):`<tr><td colspan="10" class="empty">لا يوجد طلاب</td></tr>`;
+  updateStudentLists();updateDashboard();renderArchivedStudents();
+}
+function toggleArchivedStudents(){archivedStudentsOpen=!archivedStudentsOpen;renderArchivedStudents()}
+function renderArchivedStudents(){
+ const arr=termStudents().filter(s=>s.archived),panel=document.getElementById("archivedStudentsPanel"),toggle=document.getElementById("archiveToggle");
+ toggle.textContent=(archivedStudentsOpen?"إخفاء المؤرشفين":"المؤرشفون")+" ("+arr.length+")";toggle.setAttribute("aria-expanded",String(archivedStudentsOpen));
+ panel.style.display=archivedStudentsOpen?"":"none";
+ panel.innerHTML=`<div class="panel-title"><h3>الطلاب المؤرشفون</h3></div><p class="muted">تُحفظ سجلات الطالب ودرجاته كاملة أثناء الأرشفة، ويمكن استعادته إلى فترته الأصلية.</p>`+(arr.length?`<div class="table-wrap"><table style="min-width:0"><thead><tr><th>اسم الطالب</th><th>المجموعة</th><th>الفترة</th><th>إجراء</th></tr></thead><tbody>${arr.map(s=>`<tr><td class="name">${esc(s.name)}</td><td>${esc(s.grade)}</td><td>${esc(termById(termOf(s))?.name||"")}</td><td><button class="btn small success" onclick="restoreArchivedStudent('${s.id}')">استعادة الطالب</button></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">لا يوجد طلاب مؤرشفون في الفترة المعروضة.</div>');
+ const last=arr.find(s=>s.id===lastArchivedStudentId),undo=document.getElementById("archiveUndo");
+ undo.style.display=last?"":"none";undo.innerHTML=last?`أُرشف الطالب <b>${esc(last.name)}</b>. <button class="btn small" onclick="restoreArchivedStudent('${last.id}')">تراجع عن الأرشفة</button>`:"";
+}
+function archiveStudent(id){
+ const s=data.students.find(x=>x.id===id);if(!s||s.archived)return;
+ if(!confirm("أرشفة الطالب «"+s.name+"»؟ يمكنك استعادته لاحقًا مع جميع سجلاته."))return;
+ flushPendingEdits();makeSnapshot(false);
+ s.archived=true;s.archiveU=editStamp(s.archiveU,s.u);s.u=s.archiveU;
+ lastArchivedStudentId=id;archivedStudentsOpen=true;saveData({snapshot:true});renderAll();toast("تمت أرشفة الطالب، ويمكن التراجع من صفحة الطلاب");
+}
+function restoreArchivedStudent(id){
+ const s=data.students.find(x=>x.id===id);if(!s||!s.archived)return;
+ flushPendingEdits();makeSnapshot(false);
+ s.archived=false;s.archiveU=editStamp(s.archiveU,s.u);s.u=s.archiveU;
+ if(lastArchivedStudentId===id)lastArchivedStudentId="";
+ saveData({snapshot:true});renderAll();toast("تمت استعادة الطالب مع جميع سجلاته");
 }
 function openStudentModal(id=""){
  document.getElementById("editStudentId").value=id;document.getElementById("modalTitle").textContent=id?"تعديل بيانات الطالب":"إضافة طالب";
@@ -1827,33 +1887,30 @@ function closeModal(){modalBack.classList.remove("show")}
 function saveStudent(){
  let name=studentName.value.trim();if(!name){toast("أدخل اسم الطالب");return}
  let id=editStudentId.value;
- let obj={id:id||uid(),name,grade:studentGrade.value,section:studentSection.value.trim(),number:studentNumber.value.trim(),phone:studentPhone.value.trim(),notes:studentNotes.value.trim(),termId:studentTerm.value||newStudentTerm(),u:Date.now()};
+  const previous=data.students.find(s=>s.id===id);
+  let obj={id:id||uid(),name,grade:studentGrade.value,section:studentSection.value.trim(),number:studentNumber.value.trim(),phone:studentPhone.value.trim(),notes:studentNotes.value.trim(),termId:studentTerm.value||newStudentTerm(),archived:!!previous?.archived,archiveU:previous?.archiveU||0,u:editStamp(previous?.u)};
  window.__lastStage=studentStage.value;
  setStudentStage(obj.id,studentStage.value,id?"تعديل البيانات":"تسجيل الطالب");
  if(id){let i=data.students.findIndex(s=>s.id===id);if(i>=0)data.students[i]=obj}else data.students.push(obj);
  saveData({snapshot:true});closeModal();renderAll();toast("تم حفظ الطالب");
 }
-function deleteStudent(id){
- let s=data.students.find(x=>x.id===id);if(!s)return;
- if(confirm("حذف الطالب «"+s.name+"»؟ ستبقى سجلاته القديمة محفوظة في النسخة الاحتياطية فقط.")){
-   data.students=data.students.filter(x=>x.id!==id);data.deleted["s:"+id]=Date.now();saveData({snapshot:true});renderAll();toast("تم حذف الطالب");
- }
-}
+function deleteStudent(id){archiveStudent(id)}
 function statusCycle(v){return v===""?"✓":v==="✓"?"غ":v==="غ"?"ت":v==="ت"?"ع":""}
 function statusClass(v){return v==="✓"?"present":v==="غ"?"absent":v==="ت"?"late":v==="ع"?"leave":""}
+function filteredAttendanceStudents(){const q=attendanceSearch.value.trim().toLowerCase();return S().filter(s=>!q||s.name.toLowerCase().includes(q))}
 function renderAttendance(){
- let q=attendanceSearch.value.trim().toLowerCase(),arr=S().filter(s=>!q||s.name.toLowerCase().includes(q)),d=daysInMonth();
- let heads=Array.from({length:d},(_,i)=>`<th>${i+1}<br><small>${["أح","اث","ث","أر","خ","ج","س"][new Date(currentYear,currentMonth,i+1).getDay()]}</small></th>`).join("");
+ const q=attendanceSearch.value.trim(),arr=filteredAttendanceStudents(),days=attendanceDays();
+ let heads=days.map(day=>`<th>${day}<br><small>${["أح","اث","ث","أر","خ"][new Date(currentYear,currentMonth,day).getDay()]}</small></th>`).join("");
  let body=arr.map((s,idx)=>{
-   let cells=Array.from({length:d},(_,i)=>{let day=i+1,v=(data.records[monthKey()]?.[s.id]?.days||{})[day]||"";return `<td><button class="att ${statusClass(v)}" title="انقر لتغيير الحالة" onclick="cycle('${s.id}',${day})">${v||"—"}</button></td>`}).join("");
+   let cells=days.map(day=>{let v=(data.records[monthKey()]?.[s.id]?.days||{})[day]||"";return `<td><button class="att ${statusClass(v)}" title="انقر لتغيير الحالة" onclick="cycle('${s.id}',${day})">${v||"—"}</button></td>`}).join("");
    let stats=getStats(s.id);return `<tr><td>${idx+1}</td><td class="name">${esc(s.name)}</td>${cells}<td>${stats.present}</td><td>${stats.absent}</td><td>${stats.late}</td><td>${stats.leave}</td></tr>`;
  }).join("");
- attendancePrintContext.textContent=monthNames[currentMonth]+" "+currentYear+" — "+(termById(activeTerm())?.name||"كل الفترات")+" — عدد الطلاب: "+arr.length+(q?" — البحث: "+attendanceSearch.value.trim():"");
- attendanceTable.innerHTML=`<table><colgroup><col style="width:7mm"><col style="width:36mm"><col span="${d+4}"></colgroup><thead><tr><th>#</th><th>اسم الطالب</th>${heads}<th>ح</th><th>غ</th><th>ت</th><th>ع</th></tr></thead><tbody>${body||'<tr><td colspan="40" class="empty">لا يوجد طلاب</td></tr>'}</tbody></table>`;
+ attendancePrintContext.textContent=APP_NAME+" — "+monthNames[currentMonth]+" "+currentYear+" — "+(termById(activeTerm())?.name||"كل الفترات")+" — عدد الطلاب: "+arr.length+(q?" — البحث: "+q:"");
+ attendanceTable.innerHTML=`<table><colgroup><col style="width:7mm"><col style="width:36mm"><col span="${days.length+4}"></colgroup><thead><tr><th>#</th><th>اسم الطالب</th>${heads}<th>ح</th><th>غ</th><th>ت</th><th>ع</th></tr></thead><tbody>${body||`<tr><td colspan="${days.length+6}" class="empty">لا يوجد طلاب</td></tr>`}</tbody></table>`;
 }
-function cycle(id,day){let r=rec(id,day),v=r.days[day]||"";r.days[day]=statusCycle(v);r.u=Date.now();touch();renderAttendance();refreshProfileReport();updateDashboard()}
+function cycle(id,day){if(!attendanceDays().includes(day))return;const date=monthKey()+"-"+String(day).padStart(2,"0");setAttAt(date,id,statusCycle(attAt(date,id)));touch();renderAttendance();refreshProfileReport();updateDashboard()}
 function getStats(id){
- let r=data.records[monthKey()]?.[id];let vals=r?Object.values(r.days||{}):[];
+ let r=data.records[monthKey()]?.[id];let vals=attendanceDays().map(d=>r?.days?.[d]||"");
  return {present:vals.filter(x=>x==="✓").length,absent:vals.filter(x=>x==="غ").length,late:vals.filter(x=>x==="ت").length,leave:vals.filter(x=>x==="ع").length}
 }
 function updateDashboard(){
@@ -1927,7 +1984,9 @@ function saveProfileFollowup(){
  clearTimeout(profileTimer);profileTimer=null;
  let nv={homework:pfHomework.value.trim(),participation:pfParticipation.value.trim(),behavior:pfBehavior.value.trim(),notes:pfNotes.value.trim(),grade:pfGrade.value};
  if(Object.keys(nv).every(k=>(r[k]||"")===nv[k]))return;
- Object.assign(r,nv);r.u=Date.now();
+  const u=editStamp(r.u,...Object.values(r.fieldU));
+  for(const f of FOLLOWUP_FIELDS)if((r[f]||"")!==nv[f]){r[f]=nv[f];r.fieldU[f]=u}
+  r.u=u;
  saveData();updateDashboard();refreshProfileReport();
 }
 function scheduleProfileFollowupSave(){clearTimeout(profileTimer);setSaveStatus("جارٍ الحفظ...","yellow");profileTimer=setTimeout(saveProfileFollowup,350)}
@@ -1938,8 +1997,7 @@ function refreshProfileReport(){
  if(!s){out.innerHTML="<div class='panel'><div class='empty'>اختر طالبًا لعرض ملفه الشامل وتحديثه.</div></div>";return}
  let r=rec(id);
  let st=getStats(id),totalDays=st.present+st.absent+st.late+st.leave,pct=totalDays?Math.round((st.present+st.late)/totalDays*100):0;
- let d=daysInMonth();
- let dayRows=Array.from({length:d},(_,i)=>{let v=r.days?.[i+1]||"";return `<tr><td>${i+1}</td><td>${["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][new Date(currentYear,currentMonth,i+1).getDay()]}</td><td><span class="badge ${v==="✓"?"green":v==="غ"?"red":v==="ت"?"yellow":v==="ع"?"blue":""}">${v||"—"}</span></td></tr>`}).join("");
+ let dayRows=attendanceDays().map(day=>{let v=r.days?.[day]||"";return `<tr><td>${day}</td><td>${DAY_NAMES[new Date(currentYear,currentMonth,day).getDay()]}</td><td><span class="badge ${v==="✓"?"green":v==="غ"?"red":v==="ت"?"yellow":v==="ع"?"blue":""}">${v||"—"}</span></td></tr>`}).join("");
 
  let placeList=data.levelAssessments[id]||[];
  let placementHtml;
@@ -2003,14 +2061,14 @@ function refreshProfileReport(){
 
 function changeMonth(){currentMonth=+monthSelect.value;currentYear=+yearInput.value||new Date().getFullYear();renderAttendance();renderProfile();updateDashboard()}
 function saveSettings(){
- data.settings.school=schoolName.value.trim();data.settings.teacher=teacherName.value.trim();data.settings.record=recordName.value.trim()||"نظام متابعة الطلاب";data.settings.defaultGrade=defaultGrade.value;data.settings.u=Date.now();
+ data.settings.school=schoolName.value.trim();data.settings.teacher=teacherName.value.trim();data.settings.record=recordName.value.trim()||APP_NAME;data.settings.defaultGrade=defaultGrade.value;data.settings.u=Date.now();
  saveData({snapshot:true});toast("تم حفظ الإعدادات");renderAll();
 }
 function addGrade(){let x=newGrade.value.trim();if(!x)return;if(!data.settings.grades.includes(x)){data.settings.grades.push(x);data.settings.u=Date.now()}newGrade.value="";saveData();renderSettings();populateGrades();renderStudents()}
 function renderSettings(){
  schoolName.value=data.settings.school||"";teacherName.value=data.settings.teacher||"";recordName.value=data.settings.record||"";
  gradesList.innerHTML=data.settings.grades.map((g,i)=>`<span class="badge green" style="margin:4px">${esc(g)} ${i>0?`<button class="btn small" onclick="removeGrade(${i})">×</button>`:""}</span>`).join("");
- brandTitle.textContent=data.settings.record||"نظام متابعة الطلاب";
+ brandTitle.textContent=APP_NAME;
  let cidEl=document.getElementById("gdriveClientId");if(cidEl&&!cidEl.value)cidEl.value=getClientId();
  let originEl=document.getElementById("originHint");if(originEl)originEl.textContent=location.origin;
  renderGdriveStatus();
@@ -2030,7 +2088,7 @@ function downloadBlob(content,type,name){
 }
 function exportBackup(){
  saveData();
- let pack={schema:SCHEMA_VERSION,exportedAt:new Date().toISOString(),app:"نظام متابعة الطلاب",data};
+ let pack={schema:SCHEMA_VERSION,exportedAt:new Date().toISOString(),app:APP_NAME,data};
  downloadBlob(JSON.stringify(pack,null,2),"application/json;charset=utf-8","نسخة_احتياطية_نظام_المتابعة_"+new Date().toISOString().slice(0,10)+".json");toast("تم إنشاء النسخة الاحتياطية");
 }
 function validateImport(x){return x&&typeof x==="object"&&x.data&&Array.isArray(x.data.students)&&x.data.records&&typeof x.data.records==="object"}
@@ -2041,12 +2099,12 @@ function importBackup(ev){
 }
 function csvCell(v){v=String(v??"").replace(/"/g,'""');return `"${v}"`}
 function exportStudentsCSV(){
- let rows=[["م","اسم الطالب","المرحلة","المجموعة","الشعبة","رقم الطالب","الهاتف","ملاحظات"],...S().map((s,i)=>[i+1,s.name,stageStats(s.id).st?.label||"",s.grade,s.section,s.number,s.phone,s.notes])];
+ let rows=[["م","اسم الطالب","المرحلة","المجموعة","الشعبة","رقم الطالب","الهاتف","ملاحظات"],...filteredStudents().map((s,i)=>[i+1,s.name,stageStats(s.id).st?.label||"",s.grade,s.section,s.number,s.phone,s.notes])];
  let csv="﻿"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");downloadBlob(csv,"text/csv;charset=utf-8","الطلاب_"+new Date().toISOString().slice(0,10)+".csv");
 }
 function exportAttendanceCSV(){
- let d=daysInMonth(),head=["م","اسم الطالب",...Array.from({length:d},(_,i)=>i+1),"حضور","غياب","تأخر","استئذان"];
- let rows=[head,...S().map((s,i)=>{let r=data.records[monthKey()]?.[s.id]?.days||{},st=getStats(s.id);return [i+1,s.name,...Array.from({length:d},(_,j)=>r[j+1]||""),st.present,st.absent,st.late,st.leave]})];
+ const days=attendanceDays(),head=["م","اسم الطالب",...days,"حضور","غياب","تأخر","استئذان"];
+ let rows=[head,...filteredAttendanceStudents().map((s,i)=>{let r=data.records[monthKey()]?.[s.id]?.days||{},st=getStats(s.id);return [i+1,s.name,...days.map(day=>r[day]||""),st.present,st.absent,st.late,st.leave]})];
  let csv="﻿"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");downloadBlob(csv,"text/csv;charset=utf-8",`الحضور_${monthKey()}.csv`);
 }
 function getSnapshots(){try{return JSON.parse(localStorage.getItem(SNAP_KEY)||"[]")}catch(e){return []}}
