@@ -115,10 +115,27 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
  .stage-cards{grid-template-columns:repeat(2,1fr)}.dist-row{grid-template-columns:120px 1fr 32px}.unit-row{grid-template-columns:1fr 90px auto}
  .cards{grid-template-columns:repeat(2,1fr)}.grid2,.grid3,.grid4{grid-template-columns:1fr}.topbar{align-items:flex-start;flex-direction:column}.topbar h2{font-size:21px}.kpi-row{grid-template-columns:repeat(2,1fr)}.sig-row{flex-direction:column;gap:10px}
 }
+@media screen{
+ #hwGrid th:nth-child(2),#hwGrid td.name{position:sticky;right:0;min-width:150px;white-space:normal;overflow-wrap:anywhere;text-align:right}
+ #hwGrid th:nth-child(2){z-index:5;background:var(--dark)}
+ #hwGrid td.name{z-index:4;background:var(--card);box-shadow:-3px 0 5px rgba(16,58,65,.12)}
+ #hwGrid tr:hover td.name{background:#f8fcfc}
+}
 @page{size:A4 landscape;margin:10mm}
 @media print{
  .sidebar,.topbar,.no-print,.toolbar,.sticky-actions{display:none!important}.main{padding:0}.page{display:none!important}.page.print-target{display:block!important}.panel{box-shadow:none;border:1px solid #bbb}
- body{background:#fff}.report{max-width:none}.table-wrap{overflow:visible}table{min-width:0;font-size:8px}th,td{padding:3px}
+ body{background:#fff}.app{display:block;min-height:0}.main{width:100%;min-width:0}
+ .report{max-width:none}.table-wrap{overflow:visible!important;max-height:none!important}
+ table{min-width:0;font-size:8px}th,td{padding:3px}
+ thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th{position:static}
+ #attendanceTable{border:0;border-radius:0}
+ #attendanceTable table{width:100%;table-layout:fixed}
+ #attendanceTable th,#attendanceTable td{font-size:7pt;padding:2px 1px;white-space:normal;overflow-wrap:anywhere}
+ #attendanceTable .att{min-width:0;width:100%;height:auto;min-height:16px;padding:0;border:0;border-radius:0;font-size:8pt;line-height:1.35}
+ #attendanceTable .att,#attendanceTable th{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ #hwGrid th{min-width:0!important}
+ #hwGrid .att{min-width:0!important}
+ #hwGrid td.name{white-space:normal;overflow-wrap:anywhere}
  .report table{font-size:10px}.report .card{box-shadow:none}.report .panel{border:0}
  .trend-svg{height:150px}
 }
@@ -308,6 +325,7 @@ th.dua-head{white-space:normal;min-width:74px;max-width:110px;line-height:1.4;fo
       <div><label>بحث عن طالب</label><input id="attendanceSearch" oninput="renderAttendance()" placeholder="اسم الطالب"></div>
     </div>
     <div class="notice no-print">اضغط على خلية اليوم لتدوير الحالة: <b>✓ حاضر ← غ غائب ← ت متأخر ← ع استئذان ← فارغ</b>. يحفظ التغيير تلقائيًا.</div>
+    <p id="attendancePrintContext" class="print-only" style="margin:8px 0"></p>
     <div id="attendanceTable" class="table-wrap" style="margin-top:14px"></div>
   </div>
 </section>
@@ -1830,7 +1848,8 @@ function renderAttendance(){
    let cells=Array.from({length:d},(_,i)=>{let day=i+1,v=(data.records[monthKey()]?.[s.id]?.days||{})[day]||"";return `<td><button class="att ${statusClass(v)}" title="انقر لتغيير الحالة" onclick="cycle('${s.id}',${day})">${v||"—"}</button></td>`}).join("");
    let stats=getStats(s.id);return `<tr><td>${idx+1}</td><td class="name">${esc(s.name)}</td>${cells}<td>${stats.present}</td><td>${stats.absent}</td><td>${stats.late}</td><td>${stats.leave}</td></tr>`;
  }).join("");
- attendanceTable.innerHTML=`<table><thead><tr><th>#</th><th>اسم الطالب</th>${heads}<th>ح</th><th>غ</th><th>ت</th><th>ع</th></tr></thead><tbody>${body||'<tr><td colspan="40" class="empty">لا يوجد طلاب</td></tr>'}</tbody></table>`;
+ attendancePrintContext.textContent=monthNames[currentMonth]+" "+currentYear+" — "+(termById(activeTerm())?.name||"كل الفترات")+" — عدد الطلاب: "+arr.length+(q?" — البحث: "+attendanceSearch.value.trim():"");
+ attendanceTable.innerHTML=`<table><colgroup><col style="width:7mm"><col style="width:36mm"><col span="${d+4}"></colgroup><thead><tr><th>#</th><th>اسم الطالب</th>${heads}<th>ح</th><th>غ</th><th>ت</th><th>ع</th></tr></thead><tbody>${body||'<tr><td colspan="40" class="empty">لا يوجد طلاب</td></tr>'}</tbody></table>`;
 }
 function cycle(id,day){let r=rec(id,day),v=r.days[day]||"";r.days[day]=statusCycle(v);r.u=Date.now();touch();renderAttendance();refreshProfileReport();updateDashboard()}
 function getStats(id){
@@ -2065,7 +2084,18 @@ function updateStorageInfo(){
  storageInfo.textContent=`البيانات الأساسية: ${(b1/1024).toFixed(1)} KB — لقطات الاسترجاع: ${(b2/1024).toFixed(1)} KB — آخر حفظ: ${data.meta.updatedAt?new Date(data.meta.updatedAt).toLocaleString("ar-SA"):"لم يتم بعد"}`;
 }
 function updateSaveTime(){sideSaveTime.textContent=data.meta.updatedAt?"آخر حفظ: "+new Date(data.meta.updatedAt).toLocaleString("ar-SA"):"لم يتم الحفظ بعد";if(typeof renderGdriveStatus==="function")renderGdriveStatus()}
-function printPage(id){document.querySelectorAll(".page").forEach(x=>x.classList.remove("print-target"));document.getElementById(id).classList.add("print-target");window.print();setTimeout(()=>document.getElementById(id).classList.remove("print-target"),600)}
+function clearPrintTarget(){document.querySelectorAll(".page.print-target").forEach(x=>x.classList.remove("print-target"))}
+function printPage(id){
+ flushPendingEdits();clearPrintTarget();
+ const page=document.getElementById(id);if(!page)return;
+ page.classList.add("print-target");
+ try{window.print()}catch(e){clearPrintTarget();throw e}
+}
+window.addEventListener("beforeprint",()=>{
+ flushPendingEdits();
+ if(!document.querySelector(".page.print-target"))document.querySelector(".page.active")?.classList.add("print-target");
+});
+window.addEventListener("afterprint",clearPrintTarget);
 function renderAll(){renderTermSelect();renderTermsPanel();monthsInit();populateGrades();renderStudents();renderAttendance();renderSettings();renderSnapshots();updateDashboard();updateStorageInfo();updateSaveTime();renderProfile();renderProgress();renderQuran();renderDua();renderSubjects();renderExams();renderQuickAttendance();renderHomework()}
 
 document.querySelectorAll(".nav button").forEach(b=>b.addEventListener("click",()=>{
